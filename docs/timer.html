@@ -358,7 +358,7 @@
   .apply-btn{font-family:var(--sans);font-size:10px;color:#04161d;background:linear-gradient(135deg,#8ceeff,#4ebcdb);border:0;font-weight:600}
   .apply-btn:hover{filter:brightness(1.08)}
   .editor-hint{margin-top:6px;font-size:8px;color:#5b7488;line-height:1.45}
-  .color-section{margin-top:13px;padding-top:11px;border-top:1px solid rgba(111,169,225,.1)}
+  .color-section{margin-top:10px;padding-top:8px;border-top:1px solid rgba(111,169,225,.1)}
   .color-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px;color:#728b9f;font-size:9px;letter-spacing:.08em}
   .color-head-actions{display:flex;align-items:center;gap:5px}
   .mini-btn{border:1px solid rgba(111,169,225,.14);background:rgba(18,37,53,.4);color:#6e8ba0;font-size:8px;border-radius:4px;padding:3px 6px;cursor:pointer}
@@ -375,6 +375,10 @@
   }
   .color-grid input[type=color]::-webkit-color-swatch-wrapper{padding:2px}
   .color-grid input[type=color]::-webkit-color-swatch{border:0;border-radius:3px}
+  .particle-size-row{display:flex;align-items:center;gap:6px;margin-top:4px;padding:2px 6px;border:1px solid rgba(111,169,225,.1);border-radius:6px;background:rgba(6,14,24,.3)}
+  .particle-size-row label{font-size:8px;color:#6f8ca1;white-space:nowrap}
+  .particle-size-row input[type=range]{flex:1;min-width:0;height:3px;accent-color:#5ce8ff;cursor:pointer}
+  .particle-size-row b{font-family:var(--mono);font-size:8px;color:#9ddff2;min-width:28px;text-align:right}
   .color-series{margin-top:7px;border:1px solid rgba(111,169,225,.1);border-radius:6px;background:rgba(6,14,24,.3)}
   .color-series summary{cursor:pointer;list-style:none;padding:5px 7px;font-size:8px;color:#6f8ca1;display:flex;gap:6px;align-items:center}
   .color-series summary::-webkit-details-marker{display:none}
@@ -924,6 +928,11 @@
             <label><span>电场</span><input type="color" id="colorGap" value="#ffbd63"></label>
             <label><span>引出点</span><input type="color" id="colorExit" value="#ff7a9c"></label>
           </div>
+          <div class="particle-size-row">
+            <label for="particleSize">粒子大小</label>
+            <input id="particleSize" type="range" min="0.4" max="3" step="0.1" value="1" aria-label="粒子大小">
+            <b id="particleSizeValue">1.0×</b>
+          </div>
           <details class="color-series">
             <summary>粒子颜色序列 <span>多粒子渐变 · 二级</span></summary>
             <div class="series-body">
@@ -1277,6 +1286,7 @@
     particleGlow: true,
     particleStops: [DEFAULT_COLORS.P1, DEFAULT_COLORS.P2],
     seriesSteps: 24,
+    particleSize: 1,
     manualParams: false,
     fsTimePos: null,
     fsTimeScale: 1
@@ -1316,7 +1326,7 @@
     "formulaEditor","editSymbol","editName","editInput","editUnit","editMinus","editPlus","editApply","editHint",
     "paramInjectValue","paramRValue",
     "colorD1","colorD2","colorP1","colorP2","colorExit","colorGap","resetColors","particleGlowBtn",
-    "seriesStops","seriesAdd","seriesReset","seriesSteps","seriesRainbow",
+    "seriesStops","seriesAdd","seriesReset","seriesSteps","seriesRainbow","particleSize","particleSizeValue",
     "modePill","phasePill","timerCaption","timerModeEn","timerDisplay","timerSub","showMs",
     "hudLap","hudEmission","hudTeff","progressLabel","progressValue","progressFill",
     "topTB","topTEff","topTotal","systemChip","systemText",
@@ -2427,10 +2437,37 @@
      canvas scene
      ============================================================ */
   const canvas = el.stageCanvas;
-  const ctx = canvas.getContext("2d");
+  let ctx = canvas.getContext("2d");
   let W = 0, H = 0, DPR = 1;
   const cam = { zoom: 1, x: 0, y: 0 };
   let scene = { sx: 0, sy: 0, cx: 0, cy: 0, R: 0, RD: 0, gNorm: 0.02, gapHalf: 0, valid: false };
+  const staticLayer = document.createElement("canvas");
+  const staticCtx = staticLayer.getContext("2d");
+  let staticKey = "";
+
+  function ensureStaticLayer() {
+    const key = [
+      W, H, DPR, cam.x, cam.y, cam.zoom,
+      scene.sx, scene.sy, scene.R, scene.RD, scene.gapHalf,
+      COLORS.D1, COLORS.D2, COLORS.P1
+    ].join("|");
+    if (key === staticKey) return;
+    staticLayer.width = canvas.width;
+    staticLayer.height = canvas.height;
+    staticCtx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    const realCtx = ctx;
+    ctx = staticCtx;
+    drawScreenBackground();
+    ctx.save();
+    ctx.translate(scene.sx + cam.x, scene.sy + cam.y);
+    ctx.scale(cam.zoom, cam.zoom);
+    drawWorldBackground();
+    drawDee(true);
+    drawDee(false);
+    ctx.restore();
+    ctx = realCtx;
+    staticKey = key;
+  }
 
   function updateSceneGeometry() {
     if (!W || !H) return;
@@ -2455,6 +2492,7 @@
     canvas.width = Math.round(W * DPR);
     canvas.height = Math.round(H * DPR);
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    staticKey = "";
     updateSceneGeometry();
   }
 
@@ -2808,8 +2846,17 @@
       };
     }
     let segment = null;
-    for (const seg of spec.segments) {
-      if (age <= seg.start + seg.duration + 1e-9) { segment = seg; break; }
+    let lo = 0;
+    let hi = spec.segments.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const seg = spec.segments[mid];
+      if (age <= seg.start + seg.duration + 1e-9) {
+        segment = seg;
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
+      }
     }
     if (!segment) {
       const ex = spec.exit;
@@ -3284,12 +3331,34 @@
     ctx.restore();
   }
 
+  const glowSpriteCache = new Map();
+  function glowSprite(rgb) {
+    const key = rgb.join(",");
+    let sprite = glowSpriteCache.get(key);
+    if (sprite) return sprite;
+    if (glowSpriteCache.size > 48) glowSpriteCache.clear();
+    const size = 64;
+    sprite = document.createElement("canvas");
+    sprite.width = size;
+    sprite.height = size;
+    const c = sprite.getContext("2d");
+    const g = c.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+    g.addColorStop(0, rgba(rgb, 0.72));
+    g.addColorStop(0.28, rgba(rgb, 0.25));
+    g.addColorStop(1, rgba(rgb, 0));
+    c.fillStyle = g;
+    c.fillRect(0, 0, size, size);
+    glowSpriteCache.set(key, sprite);
+    return sprite;
+  }
+
   function drawOrbitParticle(spec, age, rgb, options = {}) {
     const extra = Math.max(0, age - spec.L);
     const exitAge = Math.max(0, extra - spec.transport);
     const opacity = extra > 0 ? clamp(1 - Math.max(0, exitAge - 1.25) / 1.5, 0, 1) : 1;
     if (opacity <= 0.01) return;
 
+    const ps = clamp(S.particleSize || 1, 0.4, 3);
     const head = stateAtAge(spec, age);
     const hp = normToPx(head);
     const span = age > spec.L ? 0.26 : Math.min(0.34, Math.max(0.08, spec.teff * 0.22));
@@ -3310,7 +3379,7 @@
         ctx.moveTo(prev.x, prev.y);
         ctx.lineTo(p.x, p.y);
         ctx.strokeStyle = rgba(rgb, alpha);
-        ctx.lineWidth = 1.2 + t * 1.3;
+        ctx.lineWidth = (1.2 + t * 1.3) * ps;
         ctx.lineCap = "round";
         ctx.stroke();
       }
@@ -3322,29 +3391,26 @@
       const ep = normToPx(spec.extraction.end);
       const k = exitAge / 0.45;
       ctx.strokeStyle = rgba(rgb, (1 - k) * 0.42);
-      ctx.lineWidth = 1.4;
+      ctx.lineWidth = 1.4 * ps;
       ctx.beginPath();
-      ctx.arc(ep.x, ep.y, 3 + k * 20, 0, TAU);
+      ctx.arc(ep.x, ep.y, 3 * ps + k * 20, 0, TAU);
       ctx.stroke();
     }
 
     if (S.particleGlow) {
-      const g = ctx.createRadialGradient(hp.x, hp.y, 0, hp.x, hp.y, 13);
-      g.addColorStop(0, rgba(rgb, 0.72 * baseAlpha));
-      g.addColorStop(0.28, rgba(rgb, 0.25 * baseAlpha));
-      g.addColorStop(1, rgba(rgb, 0));
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(hp.x, hp.y, 13, 0, TAU);
-      ctx.fill();
+      const glowRadius = 13 * ps;
+      const sprite = glowSprite(rgb);
+      ctx.globalAlpha = baseAlpha;
+      ctx.drawImage(sprite, hp.x - glowRadius, hp.y - glowRadius, glowRadius * 2, glowRadius * 2);
+      ctx.globalAlpha = 1;
     }
     ctx.fillStyle = rgba(rgb, 0.98 * baseAlpha);
     ctx.beginPath();
-    ctx.arc(hp.x, hp.y, 3.1, 0, TAU);
+    ctx.arc(hp.x, hp.y, 3.1 * ps, 0, TAU);
     ctx.fill();
     ctx.fillStyle = `rgba(255,255,255,${0.82 * baseAlpha})`;
     ctx.beginPath();
-    ctx.arc(hp.x, hp.y, 1.0, 0, TAU);
+    ctx.arc(hp.x, hp.y, 1.0 * ps, 0, TAU);
     ctx.fill();
     ctx.restore();
 
@@ -3353,7 +3419,7 @@
       ctx.strokeStyle = rgba(rgb, 0.2 * opacity);
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.arc(hp.x, hp.y, 8, 0, TAU);
+      ctx.arc(hp.x, hp.y, 8 * ps, 0, TAU);
       ctx.stroke();
       ctx.restore();
     }
@@ -3395,15 +3461,14 @@
 
   function draw(now) {
     if (!scene.valid) return;
-    drawScreenBackground();
+    ctx.clearRect(0, 0, W, H);
+    ensureStaticLayer();
+    ctx.drawImage(staticLayer, 0, 0, W, H);
 
     ctx.save();
     ctx.translate(scene.sx + cam.x, scene.sy + cam.y);
     ctx.scale(cam.zoom, cam.zoom);
 
-    drawWorldBackground();
-    drawDee(true);
-    drawDee(false);
     drawGap(now);
     drawInjectionPort();
     drawExitPort();
@@ -3761,7 +3826,7 @@
     el.stageTime.addEventListener("pointermove", (event) => {
       if (!timeDrag) return;
       if (timeDrag.mode === "resize") {
-        S.fsTimeScale = clamp(timeDrag.startScale + (event.clientY - timeDrag.startY) * 0.006, 0.65, 2.2);
+        S.fsTimeScale = clamp(timeDrag.startScale + (event.clientY - timeDrag.startY) * 0.006, 0.65, 4.5);
         applyFsTimeLayout();
         return;
       }
@@ -3791,7 +3856,7 @@
     el.stageTime.addEventListener("wheel", (event) => {
       if (!fullscreenActive() || !S.showFullscreenTime) return;
       event.preventDefault();
-      S.fsTimeScale = clamp(S.fsTimeScale - event.deltaY * 0.0012, 0.65, 2.2);
+      S.fsTimeScale = clamp(S.fsTimeScale - event.deltaY * 0.0012, 0.65, 4.5);
       applyFsTimeLayout();
     }, { passive: false });
     window.addEventListener("resize", () => {
@@ -3808,6 +3873,10 @@
     el.particleGlowBtn.addEventListener("click", () => {
       S.particleGlow = !S.particleGlow;
       updateParticleGlowUI();
+    });
+    el.particleSize.addEventListener("input", () => {
+      S.particleSize = clamp(Number(el.particleSize.value) || 1, 0.4, 3);
+      setText(el.particleSizeValue, `${S.particleSize.toFixed(1)}×`);
     });
     document.addEventListener("fullscreenchange", updateFullscreenUI);
 
@@ -3929,5 +3998,6 @@
 </script>
 </body>
 </html>
+
 
 
