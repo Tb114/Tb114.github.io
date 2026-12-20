@@ -1,0 +1,10 @@
+# Local test / build artifacts
+.tmp/
+fonts/_pdf-*.ttf
+fonts/subset-chars.txt
+node_modules/
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db

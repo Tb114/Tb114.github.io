@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>元素周期表</title>
+  <meta name="description" content="118 元素周期表：排序显示字段、切换配色/单位/H 位置、查看元素详情、移动端旋转查看，并导出 PNG / PDF（可附数据说明）。">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#f4f5f7">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23111827'/%3E%3Ctext x='10' y='20' fill='%239ca3af' font-family='monospace' font-size='9'%3E78%3C/text%3E%3Ctext x='15' y='47' fill='%23ffffff' font-family='sans-serif' font-weight='700' font-size='27'%3EPt%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+  <script src="elements.js" defer></script>
+  <script src="fields.js" defer></script>
+  <script src="pdf-font.js" defer></script>
+  <script src="export.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#mainContent">跳到主要内容</a>
+
+  <header class="site-header">
+    <div class="title-block">
+      <h1>元素周期表</h1>
+      <p class="meta">118 元素 · IUPAC/CIAAW 2024 · 数据核验 <time datetime="2026-12-19">2026-12-19</time></p>
+    </div>
+    <div class="header-tools">
+      <button class="plain-btn" id="aboutBtn" type="button">数据来源</button>
+    </div>
+  </header>
+
+  <main id="mainContent" class="page">
+    <section class="controls" aria-labelledby="fieldsTitle">
+      <div class="controls-head">
+        <div class="controls-title">
+          <h2 id="fieldsTitle">显示字段</h2>
+          <span class="field-hint">拖动 ≡ 或 ↑ ↓ 排序</span>
+        </div>
+        <div class="controls-tools">
+          <label class="palette-picker" title="元素背景配色">
+            <span>配色</span>
+            <select id="paletteSelect"></select>
+          </label>
+          <label class="palette-picker" title="切换 H 位于 Li 上方或整个周期表正上方">
+            <span>H 位置</span>
+            <select id="hPositionSelect">
+              <option value="aboveLi">Li 上方</option>
+              <option value="top">正上方</option>
+            </select>
+          </label>
+          <div class="field-actions" role="group" aria-label="字段快捷操作">
+            <button class="plain-btn" id="selectAllFields" type="button">全选</button>
+            <button class="plain-btn" id="clearFields" type="button">清空</button>
+            <button class="plain-btn" id="resetFields" type="button">默认</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="field-grid" id="fieldToggles"></div>
+
+      <div class="unit-row" id="unitRow">
+        <span class="unit-row-label">单位</span>
+        <div class="unit-toggles" id="unitToggles"></div>
+        <span class="unit-actions">
+          <button class="plain-btn" type="button" data-unit-all="1">全开</button>
+          <button class="plain-btn" type="button" data-unit-all="0">全关</button>
+        </span>
+      </div>
+
+      <div class="search-row">
+        <label class="search-field" for="searchInput">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.2 4.2"/></svg>
+          <input id="searchInput" type="search" inputmode="search" autocomplete="off" spellcheck="false" placeholder="搜索名称、符号或原子序数">
+        </label>
+        <p class="selection-summary" id="selectionSummary">
+          已显示 <strong id="fieldCount">4</strong> 个字段 · <span id="visibleCount">118</span> 种元素
+        </p>
+        <button class="primary-btn" id="exportBtn" type="button">导出</button>
+      </div>
+    </section>
+
+    <section class="sample-section" aria-label="H 元素样例与字段对照">
+      <div class="sample-inner">
+        <div class="sample-tile-slot" id="sampleTileSlot"></div>
+        <div class="sample-mapping">
+          <p class="sample-title" id="sampleTitle">H 样例</p>
+          <div class="sample-rows" id="sampleRows"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="table-section" aria-labelledby="tableTitle">
+      <h2 class="visually-hidden" id="tableTitle">元素周期表</h2>
+      <div class="table-mobile-bar">
+        <span class="table-swipe-hint">左右滑动查看</span>
+        <div class="table-zoom" role="group" aria-label="表格缩放">
+          <button type="button" class="zoom-btn" data-zoom="-1" aria-label="缩小表格" title="缩小">−</button>
+          <button type="button" class="zoom-value" data-zoom="0" aria-label="重置表格缩放" title="重置为 100%">100%</button>
+          <button type="button" class="zoom-btn" data-zoom="1" aria-label="放大表格" title="放大">+</button>
+        </div>
+        <button class="plain-btn rotate-btn" id="rotateTableBtn" type="button">旋转 90°</button>
+      </div>
+      <div class="table-scroll" id="tableScroll" tabindex="0" aria-label="元素周期表，可横向滚动">
+        <div class="periodic-grid" id="periodicGrid" role="group" aria-label="118 元素周期表"></div>
+      </div>
+      <div class="legend" id="legend" aria-label="元素分类图例"></div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>IUPAC/CIAAW 2024 · NUBASE2026 · CRC Handbook · PubChem · NIST</p>
+    <button class="plain-btn" id="footerAboutBtn" type="button">数据来源与口径</button>
+  </footer>
+
+  <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+  <aside class="detail-drawer" id="detailDrawer" role="dialog" aria-modal="true" aria-labelledby="detailTitle" aria-hidden="true">
+    <div class="drawer-inner" id="drawerContent"></div>
+  </aside>
+
+  <div class="rotate-overlay" id="rotateOverlay" role="dialog" aria-modal="true" aria-label="旋转查看周期表" aria-hidden="true" hidden>
+    <div class="rotate-toolbar">
+      <span class="rotate-label">周期表 · 旋转查看</span>
+      <div class="table-zoom" role="group" aria-label="表格缩放">
+        <button type="button" class="zoom-btn" data-zoom="-1" aria-label="缩小表格" title="缩小">−</button>
+        <button type="button" class="zoom-value" data-zoom="0" aria-label="重置表格缩放" title="重置为 100%">100%</button>
+        <button type="button" class="zoom-btn" data-zoom="1" aria-label="放大表格" title="放大">+</button>
+      </div>
+      <button class="plain-btn" id="rotateExitBtn" type="button">退出旋转</button>
+    </div>
+    <div class="rotate-stage" id="rotateStage"></div>
+  </div>
+
+  <dialog class="modal export-modal" id="exportDialog" aria-labelledby="exportTitle">
+    <div class="modal-shell">
+      <div class="modal-head">
+        <h2 id="exportTitle">导出</h2>
+        <button class="plain-btn modal-close" type="button" data-close-dialog="exportDialog">关闭</button>
+      </div>
+      <div class="modal-body export-body">
+        <div class="export-options">
+          <div class="option-block">
+            <p class="option-label">版式</p>
+            <div class="segmented" id="layoutSwitch" role="group" aria-label="导出版式">
+              <button type="button" class="segment is-active" data-layout="periodic">周期表</button>
+              <button type="button" class="segment" data-layout="table">数据表</button>
+            </div>
+          </div>
+          <div class="option-block">
+            <p class="option-label">当前字段（<span id="exportFieldCount">4</span>）</p>
+            <div class="export-field-chips" id="exportFieldChips"></div>
+          </div>
+          <div class="option-block">
+            <p class="option-label">附加内容</p>
+            <label class="check-row" title="在导出文件末尾附上页面的“数据来源与口径”文本">
+              <input type="checkbox" id="includeNotes" checked>
+              <span>包含数据说明（来源、字段口径、缺失说明）</span>
+            </label>
+            <label class="check-row" title="在表格上方加入 H 样例图块与字段对照">
+              <input type="checkbox" id="includeSample" checked>
+              <span>包含 H 样例（图块与字段对照）</span>
+            </label>
+          </div>
+          <div class="option-block pdf-pages-block">
+            <p class="option-label">PDF 分页</p>
+            <label class="check-row" title="为 PDF 逐页设置字段与版式；PNG 不受影响">
+              <input type="checkbox" id="customPdfPages">
+              <span>手动设置每页字段（仅 PDF）</span>
+            </label>
+            <div class="pdf-pages-editor" id="pdfPagesEditor" hidden>
+              <p class="pdf-pages-hint">每页可选版式与字段；周期表每页展示 118 元素，数据表按行自动续页。预览显示第 1 页；PNG 仍按当前字段与版式。</p>
+              <div id="pdfPagesList"></div>
+              <button class="plain-btn add-pdf-page" id="addPdfPageBtn" type="button">+ 添加一页</button>
+            </div>
+          </div>
+          <div class="export-actions">
+            <button class="primary-btn" id="downloadPngBtn" type="button">下载 PNG</button>
+            <button class="secondary-btn" id="downloadPdfBtn" type="button">下载 PDF</button>
+          </div>
+          <p class="export-status" id="exportStatus" role="status" aria-live="polite"></p>
+        </div>
+        <div class="preview-panel">
+          <div class="preview-head">
+            <span>预览</span>
+            <span id="previewMeta"></span>
+          </div>
+          <div class="preview-frame" id="previewFrame">
+            <div class="preview-loading" id="previewLoading"><span class="spinner" aria-hidden="true"></span></div>
+            <img id="exportPreview" alt="导出预览">
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="modal about-modal" id="aboutDialog" aria-labelledby="aboutTitle">
+    <div class="modal-shell">
+      <div class="modal-head">
+        <h2 id="aboutTitle">数据来源与口径</h2>
+        <button class="plain-btn modal-close" type="button" data-close-dialog="aboutDialog">关闭</button>
+      </div>
+      <div class="modal-body about-body" id="aboutBody"></div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
