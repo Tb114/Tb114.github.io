@@ -907,7 +907,9 @@
     const common = element.mostCommonOxidationState;
     const many = states.length >= 5;
     const predicted = Boolean(element.oxidationPredicted);
-    return `<span class="${className}${many ? ' is-many' : ''}${predicted ? ' is-predicted' : ''}">${states
+    const gap = states.length >= 7 ? 2 : states.length >= 6 ? 2.5 : 3.5;
+    const fontSize = states.length >= 7 ? 8 : states.length >= 6 ? 9.5 : 11.5;
+    return `<span class="${className}${many ? ' is-many' : ''}${predicted ? ' is-predicted' : ''}"${many ? ` style="--ox-gap:${gap}px;--ox-font:${fontSize}px"` : ''}>${states
       .map((state) => `<span class="ox-state${state === common ? ' is-main' : ''}">${escapeHtml(state)}</span>`)
       .join('')}</span>`;
   }
@@ -916,13 +918,17 @@
     if (!dom.periodicGrid) return;
     $$('.cell-oxidation.is-many', dom.periodicGrid).forEach((node) => {
       node.style.fontSize = '';
-      const host = node.parentElement;
-      if (!host) return;
-      const available = host.clientWidth;
-      if (!available) return;
+      const available = node.clientWidth - 2.5;
+      if (available <= 0) return;
+      const children = Array.from(node.children);
+      if (!children.length) return;
+      const gap = parseFloat(getComputedStyle(node).columnGap) || 0;
+      const contentWidth = () =>
+        children.reduce((sum, child) => sum + child.getBoundingClientRect().width, 0) +
+        gap * (children.length - 1);
       let size = parseFloat(getComputedStyle(node).fontSize) || 8;
       let guard = 0;
-      while (node.scrollWidth > available + 0.5 && size > 5.2 && guard < 16) {
+      while (contentWidth() > available + 0.5 && size > 5.2 && guard < 20) {
         size = Math.max(5.2, size - 0.25);
         node.style.fontSize = `${size}px`;
         guard += 1;
@@ -1062,7 +1068,7 @@
     dom.legend.innerHTML = Object.entries(CATEGORIES)
       .filter(([id]) => id !== 'unknown')
       .map(
-        ([id, category]) => `<span class="legend-item">
+        ([id, category]) => `<span class="legend-item" data-category="${id}">
           <span class="legend-swatch" style="--cat:${categoryColor(id)}"></span>${escapeHtml(category.label)}
         </span>`,
       )

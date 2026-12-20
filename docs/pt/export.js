@@ -78,8 +78,12 @@
     discovererMode: 'en',
     includeNotes: true,
     includeSample: true,
+    includeHeader: true,
+    keepMargins: true,
     customPdfPages: false,
     pdfPages: [],
+    previewPage: 1,
+    previewTotal: 0,
     layout: 'periodic',
     layoutTouched: false,
     onNotify: null,
@@ -98,6 +102,8 @@
     dom.fieldCount = document.getElementById('exportFieldCount');
     dom.includeNotes = document.getElementById('includeNotes');
     dom.includeSample = document.getElementById('includeSample');
+    dom.includeHeader = document.getElementById('includeHeader');
+    dom.keepMargins = document.getElementById('keepMargins');
     dom.customPdfPages = document.getElementById('customPdfPages');
     dom.pdfPagesEditor = document.getElementById('pdfPagesEditor');
     dom.pdfPagesList = document.getElementById('pdfPagesList');
@@ -105,6 +111,11 @@
     dom.preview = document.getElementById('exportPreview');
     dom.previewMeta = document.getElementById('previewMeta');
     dom.previewLoading = document.getElementById('previewLoading');
+    dom.previewFrame = document.getElementById('previewFrame');
+    dom.previewPager = document.getElementById('previewPager');
+    dom.previewPrev = document.getElementById('previewPrev');
+    dom.previewNext = document.getElementById('previewNext');
+    dom.previewPageInfo = document.getElementById('previewPageInfo');
     dom.status = document.getElementById('exportStatus');
     dom.pngBtn = document.getElementById('downloadPngBtn');
     dom.pdfBtn = document.getElementById('downloadPdfBtn');
@@ -129,9 +140,20 @@
       state.includeSample = dom.includeSample.checked;
       if (dom.dialog && dom.dialog.open) refreshPreview();
     });
+    dom.includeHeader?.addEventListener('change', () => {
+      state.includeHeader = dom.includeHeader.checked;
+      if (dom.dialog && dom.dialog.open) refreshPreview();
+    });
+    dom.keepMargins?.addEventListener('change', () => {
+      state.keepMargins = dom.keepMargins.checked;
+      if (dom.dialog && dom.dialog.open) refreshPreview();
+    });
     dom.customPdfPages?.addEventListener('change', () => {
       state.customPdfPages = dom.customPdfPages.checked;
-      if (state.customPdfPages) ensurePdfPages();
+      if (state.customPdfPages) {
+        ensurePdfPages();
+        state.previewPage = 1;
+      }
       renderPdfPagesEditor();
       if (dom.dialog && dom.dialog.open) refreshPreview();
     });
@@ -142,6 +164,8 @@
     });
     dom.pdfPagesList?.addEventListener('click', handlePdfPagesClick);
     dom.pdfPagesList?.addEventListener('change', handlePdfPagesChange);
+    dom.previewPrev?.addEventListener('click', () => changePreviewPage(-1));
+    dom.previewNext?.addEventListener('click', () => changePreviewPage(1));
 
     dom.dialog.addEventListener('close', () => {
       state.busy = false;
@@ -168,9 +192,14 @@
     if (dom.includeNotes) dom.includeNotes.checked = state.includeNotes;
     if (typeof options.includeSample === 'boolean') state.includeSample = options.includeSample;
     if (dom.includeSample) dom.includeSample.checked = state.includeSample;
+    if (typeof options.includeHeader === 'boolean') state.includeHeader = options.includeHeader;
+    if (dom.includeHeader) dom.includeHeader.checked = state.includeHeader;
+    if (typeof options.keepMargins === 'boolean') state.keepMargins = options.keepMargins;
+    if (dom.keepMargins) dom.keepMargins.checked = state.keepMargins;
     if (typeof options.customPdfPages === 'boolean') state.customPdfPages = options.customPdfPages;
     if (dom.customPdfPages) dom.customPdfPages.checked = state.customPdfPages;
     ensurePdfPages();
+    state.previewPage = 1;
     state.onNotify = typeof options.onNotify === 'function' ? options.onNotify : null;
     if (!state.layoutTouched) state.layout = state.fields.length > 4 ? 'table' : 'periodic';
     setStatus('');
@@ -319,14 +348,21 @@
 
     try {
       if (state.customPdfPages && state.pdfPages.length) {
-        const preview = renderPdfPreview();
+        const preview = renderPdfPreview(state.previewPage - 1);
         if (token !== state.previewToken) return;
         if (!preview) throw new Error('没有可预览的 PDF 页面');
+        state.previewPage = preview.page;
+        state.previewTotal = preview.total;
         dom.preview.src = preview.canvas.toDataURL('image/png');
-        dom.previewMeta.textContent = `PDF 第 1 / ${preview.total} 页`;
+        dom.previewMeta.textContent = `PDF 第 ${preview.page} / ${preview.total} 页`;
+        updatePreviewPager(preview.total, preview.page);
+        if (dom.previewFrame) dom.previewFrame.scrollTop = 0;
         dom.previewLoading.hidden = true;
         return;
       }
+      state.previewTotal = 0;
+      state.previewPage = 1;
+      updatePreviewPager(0, 1);
       const canvas =
         state.layout === 'periodic'
           ? renderPeriodicPNG(state.fields, 1500)
@@ -428,15 +464,24 @@
 
   /* -------------------------------------------------------------- H sample */
 
+  function exportChrome() {
+    return { header: state.includeHeader !== false, trim: state.keepMargins === false };
+  }
+
+  function pageHeaderTop(u, trim) {
+    return (trim ? 10 : 22) * u;
+  }
+
+  function pageContentTop(u, header, trim) {
+    if (header) return (trim ? 82 : 94) * u;
+    return (trim ? 10 : 22) * u;
+  }
+
   function buildSampleLayout(width, u, fields) {
     const hydrogen = ELEMENTS.find((element) => element.z === 1);
     if (!hydrogen) return null;
-    const tileW = 144 * u;
-    const contentHeight = 8 + 34.5 + fields.reduce((sum, id) => sum + fieldLineHeight(id, 1), 0) + 8;
-    const tileH = fields.length <= 1 ? tileW : Math.max(tileW, contentHeight * u);
     const mapW = 420 * u;
     const labelW = 110 * u;
-    const gap = 24 * u;
     const rows = [
       { kind: 'title', h: 24 * u },
       { kind: 'stat', label: '原子序数', value: String(hydrogen.z), h: 20 * u },
@@ -453,30 +498,21 @@
       rows.push({ kind: 'field', id, label: field.label, h: rowH });
     });
     const mapH = rows.reduce((sum, row) => sum + row.h, 0);
-    const blockH = Math.max(tileH, mapH);
-    const totalW = tileW + gap + mapW;
-    const startX = Math.max(48 * u, (width - totalW) / 2);
     return {
       width,
       u,
       fields,
       hydrogen,
-      tileX: startX,
-      tileW,
-      tileH,
-      mapX: startX + tileW + gap,
       mapW,
       labelW,
       rows,
-      blockH,
       mapH,
+      blockH: mapH,
     };
   }
 
-  function drawSampleBlock(ctx, layout, top) {
-    const { u, fields, hydrogen, tileX, tileW, tileH, mapX, mapW, labelW, rows } = layout;
-    drawElementCell(ctx, hydrogen, tileX, top, tileW, tileH, fields, u);
-
+  function drawSampleMapping(ctx, layout, mapX, top) {
+    const { u, hydrogen, mapW, labelW, rows } = layout;
     let y = top;
     rows.forEach((row) => {
       ctx.textAlign = 'left';
@@ -484,7 +520,7 @@
       if (row.kind === 'title') {
         ctx.fillStyle = INK;
         ctx.font = `700 ${14 * u}px ${FONT}`;
-        ctx.fillText(state.hPosition === 'top' ? 'H · 正上方' : 'H 样例', mapX, y + 3 * u);
+        ctx.fillText('H 样例', mapX, y + 3 * u);
         y += row.h;
         return;
       }
@@ -535,26 +571,44 @@
     });
   }
 
+  function drawSampleBlock(ctx, layout, top) {
+    const startX = Math.max(48 * layout.u, (layout.width - layout.mapW) / 2);
+    drawSampleMapping(ctx, layout, startX, top);
+  }
+
+  function drawSampleInGap(ctx, layout, geometry) {
+    const beRight = xForGroup(geometry, 2) + geometry.cellW;
+    const bLeft = xForGroup(geometry, 13);
+    const centerX = (beRight + bLeft) / 2;
+    const gapTop = geometry.rowsTop + geometry.cellH + geometry.gap;
+    const gapH = geometry.cellH * 2 + geometry.gap;
+    const top = gapTop + Math.max(0, (gapH - layout.mapH) / 2);
+    drawSampleMapping(ctx, layout, centerX - layout.mapW / 2, top);
+  }
+
   /* ------------------------------------------------------------- periodic PNG */
 
   function renderPeriodicPNG(fields, width) {
     const u = width / 2400;
+    const { header, trim } = exportChrome();
+    const headerTop = pageHeaderTop(u, trim);
+    const contentTop = pageContentTop(u, header, trim);
     const sampleLayout = state.includeSample ? buildSampleLayout(width, u, fields) : null;
-    const geometry = periodicGeometry(width, fields, {
-      sampleHeight: sampleLayout ? sampleLayout.blockH : 0,
-    });
+    const geometry = periodicGeometry(width, fields, { contentTop, hTopEnabled: true });
     const rows = periodicRows('all');
     const contentHeight = periodicContentHeight(geometry, rows);
     const contentBottom = geometry.rowsTop + contentHeight;
     const notesLayout = state.includeNotes ? buildNotesLayout(width, u) : null;
     const notesHeight = notesLayout ? notesBlockHeight(notesLayout, u) : 0;
-    const height = contentBottom + 66 * u + (notesLayout ? notesHeight + 16 * u : 0);
+    const height = trim
+      ? (notesLayout ? contentBottom + 42 * u + notesHeight : contentBottom + 24 * u) + 34 * u
+      : contentBottom + 66 * u + (notesLayout ? notesHeight + 16 * u : 0);
 
     const canvas = createCanvas(width, height);
     const ctx = canvas.getContext('2d');
     drawPaper(ctx, width, height);
-    drawHeader(ctx, width, fields, u, '元素周期表', '118 元素');
-    if (sampleLayout) drawSampleBlock(ctx, sampleLayout, 94 * u);
+    if (header) drawHeader(ctx, width, fields, u, '元素周期表', '118 元素', headerTop);
+    if (sampleLayout) drawSampleInGap(ctx, sampleLayout, geometry);
     drawTopH(ctx, width, geometry, fields);
     const bottom = drawPeriodicRows(ctx, geometry, rows, fields);
     drawLegend(ctx, geometry.margin, bottom + 14 * u, width - geometry.margin * 2, u);
@@ -570,13 +624,17 @@
     return raw.map((row) => (typeof row === 'number' ? { type: 'main', period: row } : { type: 'fblock', block: row }));
   }
 
+  const CELL_SYMBOL_SIZE = 34;
+  const CELL_NUMBER_SIZE = 11;
+  const CELL_VALUE_SIZE = 12.5;
+
   function fieldLineHeight(id, u) {
-    if (id === 'name') return 15.6 * u;
-    if (id === 'emissionSpectrum') return 24 * u;
-    if (id === 'valence') return 17 * u;
-    if (id === 'oxidationStates') return 13.5 * u;
-    if (id === 'discoverer') return (state.discovererMode === 'both' ? 46 : 30) * u;
-    return 13.5 * u;
+    if (id === 'name') return 18.4 * u;
+    if (id === 'emissionSpectrum') return 26 * u;
+    if (id === 'valence') return 19 * u;
+    if (id === 'oxidationStates') return 15.5 * u;
+    if (id === 'discoverer') return (state.discovererMode === 'both' ? 52 : 34) * u;
+    return 15.5 * u;
   }
 
   function discovererText(element, mode = state.discovererMode) {
@@ -594,16 +652,11 @@
     const gap = 3 * u;
     const cellW = (width - margin * 2 - labelW - gap * 18) / 18;
     const contentHeight =
-      8 + 34.5 + fields.reduce((sum, id) => sum + fieldLineHeight(id, 1), 0) + 8;
+      8 + CELL_SYMBOL_SIZE * 1.15 + fields.reduce((sum, id) => sum + fieldLineHeight(id, 1), 0) + 8;
     const cellH = fields.length <= 1 ? cellW : Math.max(cellW, contentHeight * u);
-    const hTop = 94 * u;
-    const sampleHeight = options.sampleHeight || 0;
-    const topH = state.hPosition === 'top' && !sampleHeight && options.hTopEnabled !== false;
-    const rowsTop = sampleHeight
-      ? 94 * u + sampleHeight + 18 * u
-      : topH
-        ? hTop + cellH + 18 * u
-        : 94 * u;
+    const hTop = options.contentTop ?? 94 * u;
+    const topH = state.hPosition === 'top' && options.hTopEnabled !== false;
+    const rowsTop = topH ? hTop + cellH + 18 * u : hTop;
     return {
       u,
       margin,
@@ -613,7 +666,6 @@
       cellH,
       hTop,
       topH,
-      sampleHeight,
       rowsTop,
     };
   }
@@ -672,10 +724,10 @@
       } else {
         const labelWidth = labelW + (cellW + gap) * 2;
         ctx.fillStyle = MUTED;
-        ctx.font = `400 ${8.5 * u}px ${FONT}`;
+        ctx.font = `400 ${10.5 * u}px ${FONT}`;
         ctx.textAlign = 'center';
-        ctx.fillText(row.block === 'lan' ? '镧系' : '锕系', margin + labelWidth / 2, y + cellH / 2 - 6 * u);
-        ctx.fillText(row.block === 'lan' ? '57–71' : '89–103', margin + labelWidth / 2, y + cellH / 2 + 6 * u);
+        ctx.fillText(row.block === 'lan' ? '镧系' : '锕系', margin + labelWidth / 2, y + cellH / 2 - 7 * u);
+        ctx.fillText(row.block === 'lan' ? '57–71' : '89–103', margin + labelWidth / 2, y + cellH / 2 + 7 * u);
         const elements = row.block === 'lan' ? FBLOCK_LAN : FBLOCK_ACT;
         elements.forEach((element, elementIndex) => {
           drawElementCell(ctx, element, xForGroup(geometry, 4 + elementIndex), y, cellW, cellH, fields, u);
@@ -767,7 +819,7 @@
     const text = discovererText(element) || '—';
     const twoLang = state.discovererMode === 'both';
     const maxLines = twoLang ? 5 : 3;
-    let size = 8 * u;
+    let size = 9.5 * u;
     let lines = [];
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
@@ -776,7 +828,7 @@
       ctx.font = `400 ${size}px ${FONT}`;
       lines = wrapTextLines(ctx, text, width);
       if (lines.length <= maxLines) break;
-      size = Math.max(6.8 * u, size * 0.92);
+      size = Math.max(7.2 * u, size * 0.92);
     }
     const lineHeight = size * 1.2;
     const total = lines.length * lineHeight;
@@ -1001,9 +1053,9 @@
     return cursor;
   }
 
-  function drawNotesPage(ctx, width, height, u, layout, kind, page, pageCount) {
+  function drawNotesPage(ctx, width, height, u, layout, kind, page, pageCount, top = 48 * u) {
     drawPaper(ctx, width, height);
-    let cursor = drawNotesHeading(ctx, layout.margin, 48 * u, width - layout.margin * 2, layout, u, '附录');
+    let cursor = drawNotesHeading(ctx, layout.margin, top, width - layout.margin * 2, layout, u, '附录');
     if (kind === 'sources') {
       cursor = drawSourcesSection(ctx, layout.margin, cursor, layout, u);
       cursor += 16 * u;
@@ -1035,8 +1087,11 @@
     }
 
     const many = states.length >= 5;
-    let fs = many ? size * 0.78 : size;
-    const gap = () => fs * (many ? 0.16 : 0.24);
+    let fs = many
+      ? size * (states.length >= 7 ? 0.78 : states.length >= 6 ? 0.9 : 1.08)
+      : size;
+    const gapFactor = many ? (states.length >= 7 ? 0.28 : states.length >= 6 ? 0.32 : 0.42) : 0.24;
+    const gap = () => fs * gapFactor;
     const measure = (currentSize) => {
       let total = 0;
       states.forEach((state, index) => {
@@ -1053,17 +1108,12 @@
     const drawY = height ? y + Math.max(0, (height - lineHeight) / 2) : y;
     const totalWidth = measure(fs);
     let cursor = align === 'center' ? x - totalWidth / 2 : align === 'right' ? x - totalWidth : x;
-    const mainColor = onColor ? '#fde047' : '#92400e';
+    const mainColor = onColor ? '#fef08a' : '#b45309';
 
     states.forEach((state, index) => {
       const isMain = state === common;
       ctx.font = `${isMain ? 700 : 400} ${fs}px ${FONT}`;
       const stateWidth = ctx.measureText(state).width;
-      if (isMain && onColor) {
-        ctx.strokeStyle = 'rgba(0, 0, 0, 0.82)';
-        ctx.lineWidth = Math.max(1, fs * 0.14);
-        ctx.strokeText(state, cursor, drawY);
-      }
       ctx.fillStyle = isMain ? mainColor : onColor ? '#ffffff' : INK;
       ctx.fillText(state, cursor, drawY);
       if (isMain && !onColor) {
@@ -1101,9 +1151,9 @@
     ctx.fillStyle = categoryColor(element.category);
     ctx.fillRect(x, y, w, h);
 
-    const numSize = 9 * u;
-    const symSize = 30 * u;
-    const valueSize = 10.5 * u;
+    const numSize = CELL_NUMBER_SIZE * u;
+    const symSize = CELL_SYMBOL_SIZE * u;
+    const valueSize = CELL_VALUE_SIZE * u;
     const contentH = symSize * 1.15 + fields.reduce((sum, id) => sum + fieldLineHeight(id, u), 0);
     let cy = y + (h - contentH) / 2;
     const cx = x + w / 2;
@@ -1125,36 +1175,36 @@
     fields.forEach((id) => {
       if (id === 'name') {
         ctx.fillStyle = '#ffffff';
-        ctx.font = `400 ${12.5 * u}px ${FONT}`;
+        ctx.font = `400 ${15 * u}px ${FONT}`;
         ctx.fillText(fitText(ctx, element.nameZh, w - 12 * u), cx, cy);
-        cy += 15.6 * u;
+        cy += 18.4 * u;
         return;
       }
       if (id === 'nameEn') {
         ctx.fillStyle = '#ffffff';
-        ctx.font = `400 ${9.5 * u}px ${FONT}`;
+        ctx.font = `400 ${11.5 * u}px ${FONT}`;
         ctx.fillText(fitText(ctx, element.nameEn, w - 12 * u), cx, cy);
-        cy += 13.5 * u;
+        cy += 15.5 * u;
         return;
       }
       if (id === 'valence') {
         drawValenceTokens(ctx, element.valenceOrbitals || [], cx, cy + 3 * u, valueSize);
-        cy += 17 * u;
+        cy += 19 * u;
         return;
       }
       if (id === 'oxidationStates') {
         drawOxidationStates(ctx, element, cx, cy, valueSize, {
           align: 'center',
           onColor: true,
-          maxWidth: w - 12 * u,
-          height: 13.5 * u,
+          maxWidth: w - 8 * u,
+          height: 15.5 * u,
         });
-        cy += 13.5 * u;
+        cy += 15.5 * u;
         return;
       }
       if (id === 'emissionSpectrum') {
-        drawSpectrum(ctx, element, x + 8 * u, cy + 2 * u, w - 16 * u, 18 * u, u, true);
-        cy += 24 * u;
+        drawSpectrum(ctx, element, x + 8 * u, cy + 2 * u, w - 16 * u, 20 * u, u, true);
+        cy += 26 * u;
         return;
       }
       if (id === 'discoverer') {
@@ -1169,12 +1219,19 @@
         if (unit) value = `${value} ${unit}`;
       }
       const missing = value === null || value === '';
-      ctx.fillStyle = missing ? 'rgba(255,255,255,0.52)' : '#ffffff';
-      const size = id === 'discoverer' ? 9.5 * u : valueSize;
-      ctx.font = `400 ${size}px ${FONT}`;
-      const text = fitText(ctx, missing ? '—' : String(value), w - 12 * u);
-      ctx.fillText(text, cx, cy);
-      cy += 13.5 * u;
+      const valueColor = missing ? 'rgba(255,255,255,0.52)' : '#ffffff';
+      drawFitted(
+        ctx,
+        missing ? '—' : String(value),
+        cx,
+        cy,
+        w - 12 * u,
+        valueSize,
+        9.6 * u,
+        valueColor,
+        'center',
+      );
+      cy += 15.5 * u;
     });
   }
 
@@ -1214,11 +1271,11 @@
     ctx.fillStyle = '#374151';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `400 ${10 * u}px ${FONT}`;
-    ctx.fillText(range, x + w / 2, y + h / 2 - 6 * u);
+    ctx.font = `400 ${11.5 * u}px ${FONT}`;
+    ctx.fillText(range, x + w / 2, y + h / 2 - 7 * u);
     ctx.fillStyle = MUTED;
-    ctx.font = `400 ${8.5 * u}px ${FONT}`;
-    ctx.fillText(label, x + w / 2, y + h / 2 + 6 * u);
+    ctx.font = `400 ${10.5 * u}px ${FONT}`;
+    ctx.fillText(label, x + w / 2, y + h / 2 + 7 * u);
   }
 
   /* -------------------------------------------------------------- data table */
@@ -1295,7 +1352,7 @@
       margin,
       width,
       columns,
-      tableTop: 94 * u + (sampleHeight ? sampleHeight + 18 * u : 0),
+      tableTop: (options.contentTop ?? 94 * u) + (sampleHeight ? sampleHeight + 18 * u : 0),
       headerH: 44 * u,
       rowH: 36 * u,
     };
@@ -1303,20 +1360,27 @@
 
   function renderDataTablePNG(fields, width) {
     const u = width / 2200;
+    const { header, trim } = exportChrome();
+    const headerTop = pageHeaderTop(u, trim);
+    const contentTop = pageContentTop(u, header, trim);
     const sampleLayout = state.includeSample ? buildSampleLayout(width, u, fields) : null;
     const geometry = tableGeometry(width, fields, {
-      sampleHeight: sampleLayout ? sampleLayout.blockH : 0,
+      contentTop,
+      sampleHeight: sampleLayout ? sampleLayout.mapH : 0,
     });
     const { columns, tableTop, headerH, rowH, margin } = geometry;
     const tableBottom = tableTop + headerH + ELEMENTS.length * rowH;
     const notesLayout = state.includeNotes ? buildNotesLayout(width, u) : null;
     const notesHeight = notesLayout ? notesBlockHeight(notesLayout, u) : 0;
-    const height = tableBottom + 45 * u + (notesLayout ? notesHeight + 16 * u : 0);
+    const notesBottom = tableBottom + 30 * u + notesHeight;
+    const height = trim
+      ? (notesLayout ? notesBottom : tableBottom) + 34 * u
+      : tableBottom + 45 * u + (notesLayout ? notesHeight + 16 * u : 0);
     const canvas = createCanvas(width, height);
     const ctx = canvas.getContext('2d');
     drawPaper(ctx, width, height);
-    drawHeader(ctx, width, fields, u, '元素数据表', '118 元素');
-    if (sampleLayout) drawSampleBlock(ctx, sampleLayout, 94 * u);
+    if (header) drawHeader(ctx, width, fields, u, '元素数据表', '118 元素', headerTop);
+    if (sampleLayout) drawSampleBlock(ctx, sampleLayout, contentTop);
     drawTablePage(ctx, width, tableTop, columns, ELEMENTS, u, { headerH, rowH, margin });
     if (notesLayout) {
       drawNotesBlock(ctx, margin, tableBottom + 30 * u, width - margin * 2, notesLayout, u);
@@ -1392,7 +1456,7 @@
           drawOxidationStates(ctx, element, x, rowY, 11.5 * u, {
             align: 'left',
             onColor: false,
-            maxWidth: column.width - 12 * u,
+            maxWidth: column.width - 8 * u,
             height: rowH,
           });
         } else if (column.id === 'emissionSpectrum') {
@@ -1521,30 +1585,30 @@
     ctx.fillRect(0, 0, width, height);
   }
 
-  function drawHeader(ctx, width, fields, u, title, rightText) {
+  function drawHeader(ctx, width, fields, u, title, rightText, top = 22 * u) {
     const margin = 48 * u;
     ctx.fillStyle = INK;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
     ctx.font = `700 ${28 * u}px ${FONT}`;
-    ctx.fillText(title, margin, 22 * u);
+    ctx.fillText(title, margin, top);
 
     ctx.font = `400 ${10 * u}px ${FONT}`;
     ctx.fillStyle = MUTED;
-    ctx.fillText(`IUPAC/CIAAW 2024 · NUBASE2026 · ${META.generatedAt || '2026-12-19'}`, margin, 55 * u);
+    ctx.fillText(`IUPAC/CIAAW 2024 · NUBASE2026 · ${META.generatedAt || '2026-12-19'}`, margin, top + 33 * u);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = INK;
     ctx.font = `500 ${11 * u}px ${FONT}`;
-    ctx.fillText(rightText, width - margin, 26 * u);
+    ctx.fillText(rightText, width - margin, top + 4 * u);
 
-    drawFitted(ctx, fieldSummary(fields), margin, 68 * u, width - margin * 2, 9.5 * u, 6.5 * u, MUTED, 'left');
+    drawFitted(ctx, fieldSummary(fields), margin, top + 46 * u, width - margin * 2, 9.5 * u, 6.5 * u, MUTED, 'left');
 
     ctx.strokeStyle = LINE;
     ctx.lineWidth = Math.max(1, u);
     ctx.beginPath();
-    ctx.moveTo(margin, 82 * u);
-    ctx.lineTo(width - margin, 82 * u);
+    ctx.moveTo(margin, top + 60 * u);
+    ctx.lineTo(width - margin, top + 60 * u);
     ctx.stroke();
   }
 
@@ -1572,7 +1636,9 @@
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     Object.entries(CATEGORIES).forEach(([id, category]) => {
-      ctx.font = `400 ${8 * u}px ${FONT}`;
+      const fblock = id === 'lanthanide' || id === 'actinide';
+      const fontSize = (fblock ? 9.5 : 8) * u;
+      ctx.font = `400 ${fontSize}px ${FONT}`;
       const textWidth = ctx.measureText(category.label).width;
       if (cursorX + 9 * u + textWidth > x + width) return;
       ctx.fillStyle = categoryColor(id);
@@ -1862,20 +1928,6 @@
       this.ops.push('ET');
     }
 
-    strokeText(text, x, y) {
-      if (!text) return;
-      const info = this._textMetrics(text, x, y, 1);
-      if (!info) return;
-      this._setStroke(this.state.strokeStyle);
-      this._lineState();
-      this.ops.push('BT');
-      this.ops.push(`/${info.key} ${pdfNumber(info.size * PDF_FONT_SCALE)} Tf`);
-      this.ops.push('1 Tr');
-      this.ops.push(`1 0 0 1 ${pdfNumber(info.xpt)} ${pdfNumber(info.ypt)} Tm`);
-      this.ops.push(`<${info.hex}> Tj`);
-      this.ops.push('ET');
-    }
-
     measureText(text) {
       const { data, size } = this._fontInfo(this.state.font);
       return { width: data ? this._measure(String(text ?? ''), data, size) : 0 };
@@ -2007,8 +2059,11 @@
     };
 
     const contents = [];
+    const pageHeights = [];
     for (let index = 0; index < specs.length; index += 1) {
-      const ctx = new PdfTextContext(PAGE_WIDTH_PX, PAGE_HEIGHT_PX, alphaRegistry);
+      const pageHeight = specs[index].height || PAGE_HEIGHT_PX;
+      pageHeights.push(pageHeight);
+      const ctx = new PdfTextContext(PAGE_WIDTH_PX, pageHeight, alphaRegistry);
       specs[index].draw(ctx, index + 1, total || specs.length);
       contents.push(ctx.toContent());
     }
@@ -2031,16 +2086,17 @@
     const extResources = alphaResources ? `/ExtGState << ${alphaResources} >>` : '';
 
     const pageIds = [];
-    contents.forEach((content) => {
+    contents.forEach((content, index) => {
       const contentBytes = encoder.encode(content);
       const contentId = addObject([
         encoder.encode(`<< /Length ${contentBytes.length} >>\nstream\n`),
         contentBytes,
         encoder.encode('\nendstream'),
       ]);
+      const pageHeightPt = PDF_FONT_SCALE * (pageHeights[index] || PAGE_HEIGHT_PX);
       const pageId = addObject([
         encoder.encode(
-          `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_WIDTH_PT} ${PAGE_HEIGHT_PT}] ` +
+          `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pdfNumber(PAGE_WIDTH_PT)} ${pdfNumber(pageHeightPt)}] ` +
             `/Resources << /Font << ${fontResources} >> ${extResources} /ProcSet [/PDF /Text] >> ` +
             `/Contents ${contentId} 0 R >>`,
         ),
@@ -2089,18 +2145,16 @@
     const width = PAGE_WIDTH_PX;
     const height = PAGE_HEIGHT_PX;
     const u = width / 2400;
+    const { header, trim } = exportChrome();
+    const headerTop = pageHeaderTop(u, trim);
+    const contentTop = pageContentTop(u, header, trim);
     const sampleLayout = state.includeSample ? buildSampleLayout(width, u, fields) : null;
-    const geometry = periodicGeometry(width, fields, {
-      sampleHeight: sampleLayout ? sampleLayout.blockH : 0,
-    });
+    const geometry = periodicGeometry(width, fields, { contentTop, hTopEnabled: true });
     const rows = periodicRows('all');
-    const legendH = 12 * u;
-    const footerH = 24 * u;
-    const firstAvailable = height - geometry.rowsTop - legendH - footerH - 10 * u;
-    const laterGeometry = sampleLayout
-      ? periodicGeometry(width, fields, { hTopEnabled: false })
-      : geometry;
-    const laterAvailable = height - laterGeometry.rowsTop - legendH - footerH - 10 * u;
+    const laterGeometry = periodicGeometry(width, fields, { contentTop, hTopEnabled: false });
+    const reserve = (trim ? 58 : 46) * u;
+    const firstAvailable = height - geometry.rowsTop - reserve;
+    const laterAvailable = height - laterGeometry.rowsTop - reserve;
     const chunks = [];
     let current = [];
     let used = 0;
@@ -2124,43 +2178,47 @@
     });
     if (current.length) chunks.push(current);
 
-    return chunks.map((rowsForPage, pageIndex) => ({
-      kind: 'periodic',
-      fields,
-      draw(ctx, pageNo, total) {
-        const pageSample = Boolean(sampleLayout && pageIndex === 0);
-        const pageGeometry = sampleLayout
-          ? periodicGeometry(width, fields, {
-            sampleHeight: pageSample ? sampleLayout.blockH : 0,
-            hTopEnabled: false,
-          })
-          : geometry;
-        drawPaper(ctx, width, height);
-        drawHeader(ctx, width, fields, u, '元素周期表', `第 ${pageNo} / ${total} 页`);
-        if (pageSample) drawSampleBlock(ctx, sampleLayout, 94 * u);
-        if (!pageSample) drawTopH(ctx, width, pageGeometry, fields);
-        const bottom = drawPeriodicRows(ctx, pageGeometry, rowsForPage, fields);
-        drawLegend(
-          ctx,
-          geometry.margin,
-          Math.min(bottom + 12 * u, height - footerH - 14 * u),
-          width - geometry.margin * 2,
-          u,
-        );
-        drawFooter(ctx, width, height, u, '缺失实验值以 — 表示', pageNo, total);
-      },
-    }));
+    return chunks.map((rowsForPage, pageIndex) => {
+      const pageGeometry = pageIndex === 0 ? geometry : laterGeometry;
+      const rowsBottom = pageGeometry.rowsTop + periodicContentHeight(pageGeometry, rowsForPage);
+      const pageHeight = trim ? rowsBottom + 58 * u : height;
+      return {
+        kind: 'periodic',
+        fields,
+        height: pageHeight,
+        draw(ctx, pageNo, total) {
+          const pageSample = Boolean(sampleLayout && pageIndex === 0);
+          drawPaper(ctx, width, pageHeight);
+          if (header) drawHeader(ctx, width, fields, u, '元素周期表', `第 ${pageNo} / ${total} 页`, headerTop);
+          if (pageSample) drawSampleInGap(ctx, sampleLayout, pageGeometry);
+          if (pageIndex === 0) drawTopH(ctx, width, pageGeometry, fields);
+          const bottom = drawPeriodicRows(ctx, pageGeometry, rowsForPage, fields);
+          drawLegend(
+            ctx,
+            geometry.margin,
+            Math.min(rowsBottom + 14 * u, pageHeight - 24 * u - 12 * u),
+            width - geometry.margin * 2,
+            u,
+          );
+          drawFooter(ctx, width, pageHeight, u, '缺失实验值以 — 表示', pageNo, total);
+        },
+      };
+    });
   }
 
   function buildTableGroupSpecs(fields) {
     const width = PAGE_WIDTH_PX;
     const height = PAGE_HEIGHT_PX;
     const u = width / 2200;
+    const { header, trim } = exportChrome();
+    const headerTop = pageHeaderTop(u, trim);
+    const contentTop = pageContentTop(u, header, trim);
     const sampleLayout = state.includeSample ? buildSampleLayout(width, u, fields) : null;
     const firstGeometry = tableGeometry(width, fields, {
-      sampleHeight: sampleLayout ? sampleLayout.blockH : 0,
+      contentTop,
+      sampleHeight: sampleLayout ? sampleLayout.mapH : 0,
     });
-    const laterGeometry = tableGeometry(width, fields);
+    const laterGeometry = tableGeometry(width, fields, { contentTop });
     const { columns, headerH, rowH, margin } = laterGeometry;
     const firstAvailable = height - firstGeometry.tableTop - headerH - 34 * u;
     const laterAvailable = height - laterGeometry.tableTop - headerH - 34 * u;
@@ -2183,17 +2241,22 @@
         sample: false,
       });
     }
-    return pageDefs.map((pageDef) => ({
-      kind: 'table',
-      fields,
-      draw(ctx, pageNo, total) {
-        drawPaper(ctx, width, height);
-        drawHeader(ctx, width, fields, u, '元素数据表', `第 ${pageNo} / ${total} 页`);
-        if (pageDef.sample) drawSampleBlock(ctx, sampleLayout, 94 * u);
-        drawTablePage(ctx, width, pageDef.top, columns, pageDef.rows, u, { headerH, rowH, margin });
-        drawFooter(ctx, width, height, u, '缺失实验值以 — 表示', pageNo, total);
-      },
-    }));
+    return pageDefs.map((pageDef) => {
+      const tableBottom = pageDef.top + headerH + pageDef.rows.length * rowH;
+      const pageHeight = trim ? tableBottom + 34 * u : height;
+      return {
+        kind: 'table',
+        fields,
+        height: pageHeight,
+        draw(ctx, pageNo, total) {
+          drawPaper(ctx, width, pageHeight);
+          if (header) drawHeader(ctx, width, fields, u, '元素数据表', `第 ${pageNo} / ${total} 页`, headerTop);
+          if (pageDef.sample) drawSampleBlock(ctx, sampleLayout, contentTop);
+          drawTablePage(ctx, width, pageDef.top, columns, pageDef.rows, u, { headerH, rowH, margin });
+          drawFooter(ctx, width, pageHeight, u, '缺失实验值以 — 表示', pageNo, total);
+        },
+      };
+    });
   }
 
   function pdfPageGroups() {
@@ -2216,29 +2279,82 @@
     if (state.includeNotes) {
       const notesU = PAGE_WIDTH_PX / 2400;
       const notesLayout = buildNotesLayout(PAGE_WIDTH_PX, notesU);
+      const { trim } = exportChrome();
+      const notesTop = trim ? 10 * notesU : 48 * notesU;
+      const sourcesHeight =
+        notesLayout.titleH + notesLayout.sourcesHeight + 16 * notesU + notesLayout.missingHeight;
+      const definitionsHeight = notesLayout.titleH + notesLayout.definitionsHeight;
+      const notesPageHeight = (contentHeight) =>
+        trim ? notesTop + contentHeight + 34 * notesU : PAGE_HEIGHT_PX;
       specs.push({
         kind: 'notes',
+        height: notesPageHeight(sourcesHeight),
         draw(ctx, pageNo, total) {
-          drawNotesPage(ctx, PAGE_WIDTH_PX, PAGE_HEIGHT_PX, notesU, notesLayout, 'sources', pageNo, total);
+          drawNotesPage(
+            ctx,
+            PAGE_WIDTH_PX,
+            notesPageHeight(sourcesHeight),
+            notesU,
+            notesLayout,
+            'sources',
+            pageNo,
+            total,
+            notesTop,
+          );
         },
       });
       specs.push({
         kind: 'notes',
+        height: notesPageHeight(definitionsHeight),
         draw(ctx, pageNo, total) {
-          drawNotesPage(ctx, PAGE_WIDTH_PX, PAGE_HEIGHT_PX, notesU, notesLayout, 'definitions', pageNo, total);
+          drawNotesPage(
+            ctx,
+            PAGE_WIDTH_PX,
+            notesPageHeight(definitionsHeight),
+            notesU,
+            notesLayout,
+            'definitions',
+            pageNo,
+            total,
+            notesTop,
+          );
         },
       });
     }
     return { specs, total: specs.length };
   }
 
-  function renderPdfPreview() {
+  function renderPdfPreview(pageIndex = 0) {
     const { specs, total } = buildPdfPageSpecs();
     if (!specs.length) return null;
-    const canvas = createCanvas(PAGE_WIDTH_PX, PAGE_HEIGHT_PX);
+    const index = Math.min(Math.max(0, Number(pageIndex) || 0), specs.length - 1);
+    const pageHeight = specs[index].height || PAGE_HEIGHT_PX;
+    const canvas = createCanvas(PAGE_WIDTH_PX, pageHeight);
     const ctx = canvas.getContext('2d');
-    specs[0].draw(ctx, 1, total);
-    return { canvas, total };
+    specs[index].draw(ctx, index + 1, total);
+    return { canvas, total, page: index + 1 };
+  }
+
+  function updatePreviewPager(total, page) {
+    if (!dom.previewPager) return;
+    if (!state.customPdfPages || total <= 1) {
+      dom.previewPager.hidden = true;
+      dom.previewPrev.disabled = true;
+      dom.previewNext.disabled = true;
+      return;
+    }
+    dom.previewPager.hidden = false;
+    dom.previewPageInfo.textContent = `第 ${page} / ${total} 页`;
+    dom.previewPrev.disabled = page <= 1;
+    dom.previewNext.disabled = page >= total;
+  }
+
+  function changePreviewPage(delta) {
+    if (!state.customPdfPages || !state.previewTotal) return;
+    const next = Math.min(Math.max(1, state.previewPage + delta), state.previewTotal);
+    if (next === state.previewPage) return;
+    state.previewPage = next;
+    refreshPreview();
   }
 
   /* --------------------------------------------------------------- public API */
@@ -2257,6 +2373,8 @@
       discovererMode: state.discovererMode,
       includeNotes: state.includeNotes,
       includeSample: state.includeSample,
+      includeHeader: state.includeHeader,
+      keepMargins: state.keepMargins,
       customPdfPages: state.customPdfPages,
       pdfPages: state.pdfPages.map((page) => ({
         layout: page.layout,

@@ -154,9 +154,20 @@
               <input type="checkbox" id="includeNotes" checked>
               <span>包含数据说明（来源、字段口径、缺失说明）</span>
             </label>
-            <label class="check-row" title="在表格上方加入 H 样例图块与字段对照">
+            <label class="check-row" title="在表格中 Be 与 B 之间加入 H 的字段对照（导出时不再单独绘制 H 图块）">
               <input type="checkbox" id="includeSample" checked>
-              <span>包含 H 样例（图块与字段对照）</span>
+              <span>包含 H 样例（字段对照）</span>
+            </label>
+          </div>
+          <div class="option-block">
+            <p class="option-label">页面版式（PDF / PNG）</p>
+            <label class="check-row" title="包含导出页顶部的标题、数据日期与字段清单；关闭后不再绘制顶部说明">
+              <input type="checkbox" id="includeHeader" checked>
+              <span>包含顶部说明文字（标题、日期、字段清单）</span>
+            </label>
+            <label class="check-row" title="保留顶部与底部的空白边沿；取消后页面高度随内容收紧，去掉上下空白">
+              <input type="checkbox" id="keepMargins" checked>
+              <span>保留上下空白边沿（取消后页面紧贴内容）</span>
             </label>
           </div>
           <div class="option-block pdf-pages-block">
@@ -166,7 +177,7 @@
               <span>手动设置每页字段（仅 PDF）</span>
             </label>
             <div class="pdf-pages-editor" id="pdfPagesEditor" hidden>
-              <p class="pdf-pages-hint">每页可选版式与字段；周期表每页展示 118 元素，数据表按行自动续页。预览显示第 1 页；PNG 仍按当前字段与版式。</p>
+              <p class="pdf-pages-hint">每页可选版式与字段；周期表每页展示 118 元素，数据表按行自动续页。预览显示当前页；PNG 仍按当前字段与版式。</p>
               <div id="pdfPagesList"></div>
               <button class="plain-btn add-pdf-page" id="addPdfPageBtn" type="button">+ 添加一页</button>
             </div>
@@ -181,6 +192,11 @@
           <div class="preview-head">
             <span>预览</span>
             <span id="previewMeta"></span>
+          </div>
+          <div class="preview-pager" id="previewPager" hidden>
+            <button class="plain-btn" id="previewPrev" type="button">上一页</button>
+            <span id="previewPageInfo">第 1 / 1 页</span>
+            <button class="plain-btn" id="previewNext" type="button">下一页</button>
           </div>
           <div class="preview-frame" id="previewFrame">
             <div class="preview-loading" id="previewLoading"><span class="spinner" aria-hidden="true"></span></div>
